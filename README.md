@@ -38,11 +38,11 @@ math (fee, slippage, pool impact):
 
 | metric | value |
 | --- | --- |
-| Net PnL | **+$3.51** |
+| Net PnL | **+$2.84** (kit `grade-local`, process driver) |
 | Trades | 165 |
-| Max drawdown | 1.55% |
+| Max drawdown | 1.62% |
 | Trades per 240-bar block | 30 / 22 / 24 / 22 / 25 / 42 (min 22) |
-| Net PnL per 240-bar block | -3.65 / -2.24 / -1.87 / -2.25 / -2.26 / +16.11 |
+| Net PnL per 240-bar block | -3.75 / -2.64 / -1.86 / -2.20 / -2.50 / +15.78 |
 
 Five of the six 4-hour blocks are flat-to-down and cost roughly the
 round-trip fees; the rally block pays for them. The bot passes the dev gate

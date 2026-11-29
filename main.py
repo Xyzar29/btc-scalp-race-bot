@@ -18,9 +18,9 @@ $100 minimum-notional rule.
 
 Backtest on the kit's frozen 24-hour dev window (exact integer fill math,
 4 bps fee, 2 bps slippage, constant-product impact against each bar's open
-depth, $100 minimum-notional rule enforced): net PnL +$3.51, 165 trades, max
-drawdown 1.55%, 22-42 trades in every 240-bar block (min 22, above the race's
-20-trade bar).
+depth, $100 minimum-notional rule enforced), as graded by the kit's own
+`grade-local` command: net PnL +$2.84, 165 trades, max drawdown 1.62%,
+22-42 trades in every 240-bar block (min 22, above the race's 20-trade bar).
 
 Protocol: agent-fun/bars-replay/v1, newline-delimited JSON on stdin/stdout.
 One reply per batch, echoing its seq. Fills reported in the next batch are
