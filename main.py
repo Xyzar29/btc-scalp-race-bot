@@ -3,21 +3,24 @@
 Strategy, in one paragraph: the bot is a long-only, single-asset scalper on
 1-minute cbBTC/USDC bars. A slow trend filter (EMA 34 above EMA 120) decides
 whether the bot may hold a core position at all; inside an uptrend it buys
-$150 pullback tranches (close at least 15 bps under EMA 21), takes profit at
+$200 pullback tranches (close at least 15 bps under EMA 21), takes profit at
 +180 bps a tranche and exits the whole core on a trend flip or -80 bps. A
-$100 grid tranche buys 20 bps pullbacks off the trailing 10-bar high and
+$125 grid tranche buys 20 bps pullbacks off the trailing 10-bar high and
 sells at +/-20 bps. A pace rule keeps the trailing-240-bar trade count above
-26 by buying $100 dip tranches (close under EMA 5) whenever the bot has gone
+24 by buying $125 dip tranches (close under EMA 5) whenever the bot has gone
 6 bars without a fill, so the bot meets the race's 20-trade guardrail even in
 flat 4-hour windows; pace tranches exit on reversion to EMA 5, +25 bps, -20
 bps or after 12 bars. Every order is at least $100, fills land one bar after
 the decision, and the bot is fully deterministic: no clock, no network, no
-files, no randomness.
+files, no randomness. Sells are never sent under $102 of value at the latest
+close unless they empty the position, so no order is rejected on the replay's
+$100 minimum-notional rule.
 
 Backtest on the kit's frozen 24-hour dev window (exact integer fill math,
 4 bps fee, 2 bps slippage, constant-product impact against each bar's open
-depth): net PnL +$4.93, 173 trades, max drawdown 1.23%, 22-42 trades in every
-240-bar block (min 22, above the race's 20-trade bar).
+depth, $100 minimum-notional rule enforced): net PnL +$3.51, 165 trades, max
+drawdown 1.55%, 22-42 trades in every 240-bar block (min 22, above the race's
+20-trade bar).
 
 Protocol: agent-fun/bars-replay/v1, newline-delimited JSON on stdin/stdout.
 One reply per batch, echoing its seq. Fills reported in the next batch are
@@ -35,20 +38,22 @@ MEAN_SPAN = 21           # EMA span a pullback is measured against
 PULLBACK_BPS = 15        # buy a core tranche this far under EMA 21
 CORE_TP_BPS = 180        # take profit per core tranche, bps over its fill
 CORE_SL_BPS = 80         # exit the whole core this far under its avg entry
-CORE_TARGET = 600_000_000      # max core value, quote units ($600)
-CORE_TRANCHE = 150_000_000     # one core buy, quote units ($150)
+CORE_TARGET = 800_000_000      # max core value, quote units ($800)
+CORE_TRANCHE = 200_000_000     # one core buy, quote units ($200)
 CORE_GAP = 3             # min bars between core buys
 GRID_STEP_BPS = 20       # grid tranche buy/sell step, bps
-GRID_SIZE = 100_000_000        # one grid buy, quote units ($100)
-PACE_TARGET = 26         # keep trailing-240-bar trades at or above this
+GRID_SIZE = 125_000_000        # one grid buy, quote units ($125)
+PACE_TARGET = 24         # keep trailing-240-bar trades at or above this
 PACE_GAP = 6             # min bars since the last fill before a pace buy
-PACE_SIZE = 100_000_000        # one pace buy, quote units ($100)
+PACE_SIZE = 125_000_000        # one pace buy, quote units ($125)
 PACE_TP_BPS = 25         # pace take profit, bps
 PACE_SL_BPS = 20         # pace stop loss, bps
 PACE_HOLD = 12           # pace max hold, bars
 PACE_DIP_BPS = 3         # pace buy needs close this far under EMA 5
 PACE_MAXWAIT = 5         # bars of waiting for a dip before buying anyway
 MAX_SLIPPAGE_BPS = 100   # per-order slippage allowance, bps
+MIN_SELL_VALUE = 102_000_000  # never sell under $102 at the latest close
+# ($100 replay minimum + $2 buffer), unless it empties the position
 SYMBOL = "CBBTC"
 BPS = 10_000
 
@@ -189,30 +194,38 @@ class Bot:
         core = [t for t in self.tranches if t.kind == "core"]
 
         # --- exits ---
+        # Collect candidate sells first, then drop any whose value at the
+        # latest close is under the replay's $100 minimum (with a $2 buffer),
+        # unless that sell empties the whole position: such a sell would be
+        # rejected and the tranche would be re-sent every bar.
+        sell_candidates = []
         if core:
             avg_entry = sum(t.qty * t.entry for t in core) // sum(t.qty for t in core)
             if (not trend_up) or close <= avg_entry * (BPS - CORE_SL_BPS) // BPS:
-                for t in core:
-                    orders.append(self.sell_order(t))
+                sell_candidates.extend(core)
             else:
                 for t in core:
                     if close >= t.entry * (BPS + CORE_TP_BPS) // BPS:
-                        orders.append(self.sell_order(t))
-        sold = {self.pending[cid][1] for cid in list(self.pending)
-                if self.pending[cid][0] == "sell"}
+                        sell_candidates.append(t)
         for t in list(self.tranches):
-            if t.tid in sold:
+            if t in sell_candidates:
                 continue
             if t.kind == "grid":
                 if (close >= t.entry * (BPS + GRID_STEP_BPS) // BPS
                         or close <= t.entry * (BPS - GRID_STEP_BPS) // BPS):
-                    orders.append(self.sell_order(t))
+                    sell_candidates.append(t)
             elif t.kind == "pace":
                 if (close >= self.ema5.value
                         or close >= t.entry * (BPS + PACE_TP_BPS) // BPS
                         or close <= t.entry * (BPS - PACE_SL_BPS) // BPS
                         or i - t.bar >= PACE_HOLD):
-                    orders.append(self.sell_order(t))
+                    sell_candidates.append(t)
+        remaining = sum(t.qty for t in self.tranches)
+        for t in sell_candidates:
+            if (value_of(t.qty, close) >= MIN_SELL_VALUE
+                    or remaining - t.qty <= 0):
+                orders.append(self.sell_order(t))
+                remaining -= t.qty
 
         # --- core entries: pullback tranches inside an uptrend ---
         core_value = value_of(sum(t.qty for t in core), close)
